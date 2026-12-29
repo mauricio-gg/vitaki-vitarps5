@@ -39,6 +39,7 @@ add_executable(${VITA_APP_NAME}.elf
     src/mic_touch.c
     src/mic_decide.c
     src/input_combos.c
+    src/external_pad.c
     src/host_loss_profile.c
     src/host_metrics.c
     src/host_quit.c

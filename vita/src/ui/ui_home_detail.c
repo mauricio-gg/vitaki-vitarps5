@@ -12,6 +12,7 @@
 #include "context.h"
 #include "controller.h"
 #include "host.h"
+#include "host_input.h"
 #include "psn_auth.h"
 #include "ui/ui_console_cards.h"
 #include "ui/ui_console_rows.h"
@@ -219,6 +220,8 @@ static void build_settings_rows(int group) {
       add_toggle_row("Display mic button on-screen", cfg->show_mic_button);
       add_toggle_row("Circle Button Confirm", cfg->circle_btn_confirm);
       add_toggle_row("Motion Deadband", cfg->motion_deadband);
+      if (host_input_external_pad_supported())
+        add_row("External controller", ui_label_external_controller(cfg->external_controller), 0);
       break;
     case UI_SETTINGS_GROUP_ADVANCED:
       add_toggle_row("Clamp Soft Restart Bitrate", cfg->clamp_soft_restart_bitrate);

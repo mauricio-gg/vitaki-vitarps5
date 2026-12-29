@@ -1,5 +1,6 @@
 #include "context.h"
 #include "debug_tools.h"
+#include "external_pad.h"
 #include "front_touch_zone.h"
 #include "host_input.h"
 #include "input_combos.h"
@@ -20,6 +21,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 typedef struct mapped_touch_slot_t {
@@ -99,7 +101,7 @@ _Static_assert(FRONT_TOUCH_ZONE_MAX_TOUCHES == SCE_TOUCH_MAX_REPORT,
 
 // Analog stick deadband, in the same units as the stored controller_state
 // left_x/left_y/right_x/right_y fields: raw_adc is the Vita's 8-bit ADC
-// reading (0-255) from sceCtrlPeekBufferPositive2(), converted below via
+// reading (0-255) from the pad read, converted below via
 // (raw_adc - 128) * 2 * 0x7F, i.e. * 254. One raw ADC count of jitter
 // therefore produces a delta of 254 in the stored int16_t value, and
 // controller_state_equals_for_feedback_state() compares with no epsilon --
@@ -421,6 +423,94 @@ static void debug_publish_input_snapshot(const ChiakiControllerState *sent,
 }
 #endif
 
+/* GH #479: where a PS TV puts the first paired controller for the extended read, and how often
+ * the input thread looks at what is paired there. */
+#define EXTERNAL_PAD_PORT 1
+#define EXTERNAL_PAD_CHECK_PERIOD_US 1000000ULL
+
+/* What the input thread knows about the external pad between passes; zero-initialise. */
+typedef struct external_pad_link_t {
+  uint64_t next_check_us; /* 0 until the first check */
+  bool active;            /* read the external pad */
+  bool read_failed;       /* the last extended read failed */
+  SceCtrlPortInfo ports;  /* port types of the last check, all 0 when the query failed */
+  int ports_error;        /* return code of the last port query when it failed, else 0 */
+} ExternalPadLink;
+
+bool host_input_external_pad_supported(void) {
+  return sceCtrlIsMultiControllerSupported() == 1;
+}
+
+/* Looks at most once per EXTERNAL_PAD_CHECK_PERIOD_US whether a DualShock 3 or 4 is to be read:
+ * the setting is on, the system supports external pads and one is paired. Logs the first answer
+ * and every change of it or of any port's type, so one log shows why a pad is not in use. */
+static void external_pad_check(ExternalPadLink *link, uint64_t now_us) {
+  if (now_us < link->next_check_us)
+    return;
+  const bool first = link->next_check_us == 0;
+  link->next_check_us = now_us + EXTERNAL_PAD_CHECK_PERIOD_US;
+
+  const bool supported = host_input_external_pad_supported();
+  SceCtrlPortInfo ports = {0};
+  const int ret = sceCtrlGetControllerPortInfo(&ports);
+  const int error = ret < 0 ? ret : 0;
+  if (error != 0) {
+    ports = (SceCtrlPortInfo){0};
+    if (error != link->ports_error)
+      LOGE("sceCtrlGetControllerPortInfo failed: 0x%08x", (unsigned)error);
+  }
+  link->ports_error = error;
+
+  const int type = ports.port[EXTERNAL_PAD_PORT];
+  const bool active = context.config.external_controller && supported &&
+                      (type == SCE_CTRL_TYPE_DS3 || type == SCE_CTRL_TYPE_DS4);
+  if (first || active != link->active ||
+      memcmp(ports.port, link->ports.port, sizeof(ports.port)) != 0) {
+    LOGD("External controller: %s (setting=%s supported=%d ports=%d,%d,%d,%d,%d)",
+         active ? "in use" : "not in use", context.config.external_controller ? "auto" : "off",
+         supported ? 1 : 0, ports.port[0], ports.port[1], ports.port[2], ports.port[3],
+         ports.port[4]);
+  }
+  link->active = active;
+  link->ports = ports;
+}
+
+/* Reads one pass's buttons and sticks into *ctrl. With an external pad in use they are its own,
+ * translated to the basic layout, and *l2 / *r2 get its analog triggers. Otherwise, or when its
+ * read fails, this is the basic read and both triggers are 0. */
+static void read_pad(ExternalPadLink *link, SceCtrlData *ctrl, uint8_t *l2, uint8_t *r2) {
+  static const ExternalPadButtons buttons = {.l1 = SCE_CTRL_L1,
+                                             .r1 = SCE_CTRL_R1,
+                                             .l2 = SCE_CTRL_L2,
+                                             .r2 = SCE_CTRL_R2,
+                                             .ltrigger = SCE_CTRL_LTRIGGER,
+                                             .rtrigger = SCE_CTRL_RTRIGGER};
+  *l2 = 0;
+  *r2 = 0;
+
+  if (link->active) {
+    const int ret = sceCtrlPeekBufferPositive2(EXTERNAL_PAD_PORT, ctrl, 1);
+    const bool failed = ret < 1;
+    if (failed != link->read_failed) {
+      if (failed)
+        LOGE("External controller read failed (0x%08x), using the basic read", (unsigned)ret);
+      else
+        LOGD("External controller read recovered");
+      link->read_failed = failed;
+    }
+    if (!failed) {
+      const ExternalPadState state =
+          external_pad_normalise(&buttons, ctrl->buttons, ctrl->lt, ctrl->rt);
+      ctrl->buttons = state.buttons;
+      *l2 = state.l2;
+      *r2 = state.r2;
+      return;
+    }
+  }
+
+  sceCtrlPeekBufferPositive(0, ctrl, 1);
+}
+
 void *host_input_thread_func(void *user) {
   sceKernelChangeThreadPriority(SCE_KERNEL_THREAD_ID_SELF, VITA_INPUT_THREAD_PRIORITY);
   sceKernelChangeThreadCpuAffinityMask(SCE_KERNEL_THREAD_ID_SELF, 0);
@@ -435,6 +525,7 @@ void *host_input_thread_func(void *user) {
   sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG_WIDE);
   sceCtrlSetSamplingModeExt(SCE_CTRL_MODE_ANALOG_WIDE);
   SceCtrlData ctrl;
+  ExternalPadLink external_pad = {0};
   SceMotionState motion;
   ChiakiOrientationTracker orientation_tracker;
   chiaki_orientation_tracker_init(&orientation_tracker);
@@ -534,7 +625,10 @@ void *host_input_thread_func(void *user) {
     if (controller_gate_open) {
       uint64_t start_time_us = sceKernelGetProcessTimeWide();
 
-      sceCtrlPeekBufferPositive(0, &ctrl, 1);
+      external_pad_check(&external_pad, start_time_us);
+      uint8_t pad_l2;
+      uint8_t pad_r2;
+      read_pad(&external_pad, &ctrl, &pad_l2, &pad_r2);
 
       bool exit_combo = (ctrl.buttons & SCE_CTRL_LTRIGGER) && (ctrl.buttons & SCE_CTRL_RTRIGGER) &&
                         (ctrl.buttons & SCE_CTRL_START);
@@ -856,6 +950,12 @@ void *host_input_thread_func(void *user) {
           set_ctrl_r2pos(stream, VITAKI_CTRL_IN_RIGHT_CIRCLE);
         }
       }
+
+      // GH #479: an external pad's own triggers add to whatever is mapped to L2/R2.
+      if (pad_l2 > stream->controller_state.l2_state)
+        stream->controller_state.l2_state = pad_l2;
+      if (pad_r2 > stream->controller_state.r2_state)
+        stream->controller_state.r2_state = pad_r2;
 
       chiaki_session_set_controller_state_ts(&stream->session, &stream->controller_state,
                                              start_time_us);

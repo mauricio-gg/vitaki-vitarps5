@@ -788,8 +788,7 @@ void draw_ui() {
       }
     }
 
-    // Always read controller input - input thread uses Ext2 variant to access controller
-    // independently
+    // Always read controller input - the input thread does its own reads (host_input.c)
     if (!sceCtrlReadBufferPositive(0, &ctrl, 1)) {
       // Try again...
       LOGE("Failed to get controller state");

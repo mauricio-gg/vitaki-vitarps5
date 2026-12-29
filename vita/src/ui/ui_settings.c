@@ -10,6 +10,7 @@
 #include "ui/ui_settings.h"
 
 #include "context.h"
+#include "host_input.h"
 #include "logging.h"
 #include "video.h"
 #include "ui/ui_group_list.h"
@@ -321,6 +322,17 @@ static bool mic_button_is_disabled(void) {
   return !context.config.microphone;
 }
 
+static const char *external_controller_text(void) {
+  return ui_label_external_controller(context.config.external_controller);
+}
+
+static void external_controller_change(int step) {
+  (void)step; /* two values: one step either way leads to the other */
+  context.config.external_controller = !context.config.external_controller;
+  ui_settings_persist_config();
+}
+
+/* The last row exists on PS TV only: group_row_count() leaves it out elsewhere. */
 static const SettingDef CONTROLS_ROWS[] = {
     {"Microphone", UI_SETTING_TOGGLE,
      "Send the Vita microphone to the console. Takes effect the next time a stream starts.",
@@ -336,6 +348,10 @@ static const SettingDef CONTROLS_ROWS[] = {
     {"Motion Deadband", UI_SETTING_TOGGLE,
      "Ignore small movements of the motion sensor. Applies from the next stream.",
      motion_deadband_is_on, NULL, motion_deadband_change},
+    {"External controller", UI_SETTING_CHOICE,
+     "Auto uses a paired DualShock 3 or 4, with L2, R2, L3 and R3. Off reads only the basic "
+     "buttons.",
+     NULL, external_controller_text, external_controller_change},
 };
 
 /* Advanced */
@@ -441,10 +457,19 @@ static bool row_is_disabled(const SettingDef *def) {
   return def->is_disabled && def->is_disabled();
 }
 
+/** Rows group @index shows: all of them, except that Controls drops its last row, External
+ * controller, where no external controller can be paired. */
+static int group_row_count(int index) {
+  if (index == UI_SETTINGS_GROUP_CONTROLS && !host_input_external_pad_supported())
+    return GROUPS[index].count - 1;
+  return GROUPS[index].count;
+}
+
 /** Rewrite the items' values from the config. */
 static void fill_items(void) {
   const SettingGroup *group = &GROUPS[s_group];
-  for (int i = 0; i < group->count && i < UI_SETTING_MAX_ROWS; i++) {
+  const int count = group_row_count(s_group);
+  for (int i = 0; i < count && i < UI_SETTING_MAX_ROWS; i++) {
     const SettingDef *def = &group->rows[i];
     s_items[i] = (UiSettingItem){
         .label = def->label,
@@ -463,7 +488,7 @@ static void load_group(int index) {
   s_group = index;
   ui_group_list_set_current(&s_groups, index);
   fill_items();
-  ui_setting_list_load(&s_pane, s_items, GROUPS[index].count);
+  ui_setting_list_load(&s_pane, s_items, group_row_count(index));
   s_desc_group = -1;
 }
 

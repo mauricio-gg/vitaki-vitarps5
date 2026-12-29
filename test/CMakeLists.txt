@@ -603,6 +603,14 @@ target_include_directories(mic_touch_tests PRIVATE
 )
 add_test(NAME vitarps5_mic_touch_tests COMMAND mic_touch_tests)
 
+# external_pad_tests.c has its own main() and tests the DualShock button and trigger translation
+# (GH #479).
+add_executable(external_pad_tests external_pad_tests.c ../vita/src/external_pad.c)
+target_include_directories(external_pad_tests PRIVATE
+    ${VITARPS5_ROOT}/vita/include
+)
+add_test(NAME vitarps5_external_pad_tests COMMAND external_pad_tests)
+
 # mic_decide_tests.c has its own main() and tests the mic capture thread's decision (GH #474).
 add_executable(mic_decide_tests mic_decide_tests.c ../vita/src/mic_decide.c)
 target_include_directories(mic_decide_tests PRIVATE
