@@ -12,25 +12,27 @@
 #include "ui/ui_qr_panel.h"
 #include "ui/ui_utf16.h"
 
-/** The module size is what keeps the QR code (with its 2-module quiet zone) inside the slot. A code
- * drawn larger than the slot is clipped and does not scan; one drawn smaller than the whole pixels
- * allow wastes the slot; one that does not fit at 1 px per module must be refused (0). */
+/** The module size is what makes the code scannable and keeps it (with its quiet zone) inside the
+ * slot. A code drawn larger than the slot is clipped and does not scan; one drawn smaller than the
+ * whole pixels allow is harder to scan; one that does not fit at 1 px per module must be refused
+ * (0). The first assert uses the panel's own slot and quiet zone: a change to either that costs
+ * the real code its fifth pixel makes it harder for a phone to read off the Vita. */
 static void test_qr_module_size_fills_the_slot_or_is_refused(void) {
-  const int quiet = 2;
-  const int slot = 216;
+  const int quiet = UI_QR_QUIET_MODULES;
+  const int slot = UI_QR_BOX;
 
-  /* The real phone-login URL: 591 characters, a 93 module code (version 19). */
-  assert(ui_qr_module_px(93, quiet, slot) == 2); /* 194 px plate; 3 px would be 291 px, clipped */
+  /* The real phone-login URL: about 590 characters, a 93 module code (version 19). */
+  assert(ui_qr_module_px(93, quiet, slot) == 5);
 
   for (int size = 21; size <= slot - 2 * quiet; size += 4) {
     const int px = ui_qr_module_px(size, quiet, slot);
     assert(px >= 1);
-    assert(px * (size + 2 * quiet) <= slot);         /* never clipped */
-    assert((px + 1) * (size + 2 * quiet) > slot);    /* never smaller than it could be */
+    assert(px * (size + 2 * quiet) <= slot);      /* never clipped */
+    assert((px + 1) * (size + 2 * quiet) > slot); /* never smaller than it could be */
   }
 
-  assert(ui_qr_module_px(212, quiet, slot) == 1);  /* the last code that fits: 216 px */
-  assert(ui_qr_module_px(213, quiet, slot) == 0);  /* 217 px does not fit: refused */
+  assert(ui_qr_module_px(slot - 2 * quiet, quiet, slot) == 1);     /* the last code that fits */
+  assert(ui_qr_module_px(slot - 2 * quiet + 1, quiet, slot) == 0); /* one more: refused */
   assert(ui_qr_module_px(0, quiet, slot) == 0);
 }
 

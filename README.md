@@ -66,9 +66,10 @@ Internet play needs the console to be **already paired on your local network fir
 
 1. Pair the console at home as above.
 2. In **Settings**, turn on **PSN Internet Mode**.
-3. On the **Profile** page, press X on the Connection card. The Vita shows a QR code and a sign-in link. Sign in to PSN on your phone or PC.
-4. Copy the full address of the page you land on, press X on the Connection card again and paste it in.
-5. When you see "PSN login complete", your paired consoles appear with a radio-wave icon.
+3. On the **Profile** page, open **PlayStation Network** and choose **Log in**. The Vita shows a QR code.
+4. Scan it with your phone's camera app, not the PS App, and sign in.
+5. On the phone, tap the address of the page you land on to see all of it. On the Vita, choose **Enter code** and type the part after `code=`, up to `&`.
+6. When you see "PSN login complete", your paired consoles appear with a radio-wave icon.
 
 On a console reachable both ways, tap X to connect locally or hold X for about 0.6 seconds to pick "Local Network" or "Internet". How this works and its limits: [docs/design/psn.md](docs/design/psn.md).
 

@@ -5,7 +5,7 @@
  * Interactive component (SPEC 2.0): a struct plus init, draw and input. The pill has a 1 px
  * LINE border and no fill; focused it gets FILL_FOCUS, a white border and a glow; for
  * UI_BUTTON_PRESS_MS after it is activated it shows FILL_ON; disabled it is drawn at 45%.
- * Paper cost: label 1 + border 3, and with a fill 3 more and the glow 1.
+ * Paper cost: label 1 + border 3, glyph 1 when it has one, and with a fill 3 more and the glow 1.
  */
 
 #pragma once
@@ -17,6 +17,8 @@
 
 typedef struct ui_text_button_t {
   const char *label;        ///< borrowed; must outlive the button
+  uint32_t glyph;           ///< UiButton action whose glyph is drawn before the label; 0 for none.
+                            ///< Set after init; it follows the Circle Button Confirm setting
   bool focused;             ///< set by the screen that owns the button
   bool small;               ///< the 32 px footer variant (ui_text_button_init_small)
   bool disabled;            ///< drawn at UI_BUTTON_DISABLED_PCT and ignores input

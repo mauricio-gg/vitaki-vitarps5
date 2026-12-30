@@ -1,16 +1,18 @@
 /**
  * @file ui_profile_login.h
- * @brief The "Phone Login Assist" pane of the Profile page (SPEC.md 3.7, C18, C22)
+ * @brief The phone login view of the Profile page (SPEC.md 3.7, C18, C22)
  *
- * While a PSN phone login runs, the PlayStation Network group shows this pane instead of its rows:
- * a QR code to scan at the left, and beside it a column with three steps and the Code and URL
- * lines; two buttons sit under both. The face buttons do the work (Confirm enters the code, Start
- * shows or hides the QR code, Square cancels the login); the buttons and the QR code are touch
- * targets, so no control takes the controller focus. The login itself (psn_auth) is unchanged.
+ * While a PSN phone login runs, opening the PlayStation Network group shows this full-screen view
+ * instead of the page: a QR code to scan at the left, and beside it the instructions and two
+ * buttons. Nothing of the page is drawn or takes input with it. Confirm enters the code and Square
+ * cancels the login; the buttons are touch targets for the same, so no control takes the
+ * controller focus. Cancel (leave with the login waiting) belongs to the page. Errors are shown
+ * above the buttons, and no toast may be drawn over the view. The login itself is psn_auth's.
  *
- * Frame order for the Profile page: ui_profile_login_poll() and ui_profile_login_update() first;
- * while ui_profile_login_busy() the page ignores input; otherwise ui_profile_login_input(), then
- * ui_profile_login_draw() and ui_profile_login_hints().
+ * Frame order for the Profile page: ui_profile_login_poll() first; while
+ * ui_profile_login_busy() the page ignores input; then ui_profile_login_input() when the view
+ * showed at the start of the frame; then ui_profile_login_update(), so a login started by this
+ * frame's input has its QR code; then ui_profile_login_draw() when the view shows.
  */
 
 #pragma once
@@ -18,7 +20,6 @@
 #include <stdbool.h>
 
 #include "ui/ui_component.h"
-#include "ui/ui_hint_row.h"
 
 /** ui_profile_login_showing() - True while a phone login is active. */
 bool ui_profile_login_showing(void);
@@ -28,23 +29,19 @@ bool ui_profile_login_busy(void);
 
 /**
  * ui_profile_login_poll() - Finish the keyboard when the user has closed it: submit the text,
- * save the config and refresh the internet consoles on success, toast the outcome. Call every
- * frame the page runs.
+ * then on success save the config, refresh the internet consoles and toast; otherwise keep the
+ * error for the view. Call every frame the page runs.
  */
 void ui_profile_login_poll(void);
 
 /**
- * ui_profile_login_update() - Follow the login: show the QR code when a login starts and keep
- * the QR code on the current authorize URL, reporting once with a toast when it cannot be drawn.
- * Call every frame the page runs.
+ * ui_profile_login_update() - Follow the login: forget the last error when a login starts and
+ * keep the QR code on the current authorize URL. Call every frame the page runs.
  */
 void ui_profile_login_update(void);
 
-/** ui_profile_login_input() - Act on @in while the pane shows (see the file comment). */
+/** ui_profile_login_input() - Act on @in while the view shows (see the file comment). */
 void ui_profile_login_input(const UiInput *in);
 
-/** ui_profile_login_hints() - Fill @out with the pane's hints and return how many. */
-int ui_profile_login_hints(UiHintItem out[UI_HINT_MAX_ITEMS]);
-
-/** ui_profile_login_draw() - Draw the pane. Paper cost 33 with the QR code shown or hidden. */
+/** ui_profile_login_draw() - Draw the view, page wash included, over the background. */
 void ui_profile_login_draw(void);

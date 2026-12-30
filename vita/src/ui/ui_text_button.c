@@ -8,6 +8,7 @@
 #include <vita2d.h>
 
 #include "ui/ui_animation.h"
+#include "ui/ui_hint_row.h"
 #include "ui/ui_shapes.h"
 #include "ui/ui_text.h"
 #include "ui/ui_theme.h"
@@ -19,6 +20,7 @@ int ui_text_button_width(const char *label) {
 
 void ui_text_button_init(UiTextButton *btn, const char *label, int x, int y) {
   btn->label = label;
+  btn->glyph = 0;
   btn->small = false;
   btn->focused = false;
   btn->disabled = false;
@@ -30,6 +32,7 @@ void ui_text_button_init(UiTextButton *btn, const char *label, int x, int y) {
 
 void ui_text_button_init_small(UiTextButton *btn, const char *label, int x, int y) {
   btn->label = label;
+  btn->glyph = 0;
   btn->small = true;
   btn->focused = false;
   btn->disabled = false;
@@ -59,7 +62,10 @@ void ui_text_button_draw(const UiTextButton *btn) {
   const UiRect v = btn->visible;
   const UiFace face = btn->small ? UI_FACE_T16 : UI_FACE_T20;
   const int line = btn->small ? UI_T16_LINE : UI_T20_LINE;
-  const UiRect text = {v.x + (v.w - btn->label_w) / 2, v.y + (v.h - line) / 2, btn->label_w, line};
+  const int glyph_w = btn->glyph ? ui_hint_row_glyph_width(btn->glyph) : 0;
+  const int lead_w = btn->glyph ? glyph_w + UI_S1 : 0;
+  const int content_x = v.x + (v.w - lead_w - btn->label_w) / 2;
+  const UiRect text = {content_x + lead_w, v.y + (v.h - line) / 2, btn->label_w, line};
 
   if (btn->focused) {
     ui_glow_draw_rect(text, UI_BUTTON_GLOW,
@@ -71,6 +77,8 @@ void ui_text_button_draw(const UiTextButton *btn) {
   }
   ui_shape3_draw(btn->small ? UI_SHAPE3_PILL_32_OUTLINE : UI_SHAPE3_PILL_48_OUTLINE, v.x, v.y, v.w,
                  ui_color_scale_alpha(btn->focused ? UI_TEXT : UI_LINE, k));
+  if (btn->glyph)
+    ui_hint_row_glyph_draw(btn->glyph, content_x, v.y, v.h, ui_color_scale_alpha(UI_TEXT, k));
   ui_text_draw_face_centered_v(face, text.x, v.y, v.h,
                                ui_color_scale_alpha(btn->focused ? UI_TEXT : UI_TEXT_2, k),
                                btn->label);

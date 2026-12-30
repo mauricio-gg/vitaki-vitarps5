@@ -37,6 +37,9 @@ void ui_page_frame_init(void);
  */
 vita2d_texture *ui_page_frame_icon(UiPageIcon icon);
 
+/** ui_page_frame_wash_draw() - Draw only the page wash, for a view without the title row. */
+void ui_page_frame_wash_draw(void);
+
 /**
  * ui_page_frame_draw() - Draw the page wash, then the title row and its rule.
  * @icon:  Which 32 px icon (a missing texture draws no icon).

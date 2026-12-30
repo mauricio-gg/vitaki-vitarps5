@@ -50,6 +50,7 @@ static const FaceSpec UI_FACE_TABLE[UI_FACE_COUNT] = {
  * circles: the callout arrow is a baked texture, see ui_arrow.c):
  *
  *   U+00B7  MIDDLE DOT  (controller page and mapping labels, Home route and filter text)
+ *   U+2026  HORIZONTAL ELLIPSIS  (the example address of the phone login view)
  *   U+2248  ALMOST EQUAL TO  (ui_value_labels.c bitrate labels)
  *   U+2022  BULLET  (the masked Account ID on the Profile page)
  *
@@ -61,6 +62,7 @@ static const char UI_FONT_PREWARM_CHARSET[] =
     "`abcdefghijklmnopqrstuvwxyz{|}~"
     /* Extended glyphs (UTF-8): */
     "\xC2\xB7"     /* U+00B7  · */
+    "\xE2\x80\xA6" /* U+2026  … */
     "\xE2\x89\x88" /* U+2248  ≈ */
     "\xE2\x80\xA2" /* U+2022  • */
     ;

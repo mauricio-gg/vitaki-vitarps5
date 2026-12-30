@@ -1,97 +1,78 @@
 /**
  * @file ui_profile_login.c
- * @brief The "Phone Login Assist" pane of the Profile page (see ui_profile_login.h)
+ * @brief The phone login view of the Profile page (see ui_profile_login.h)
  */
 
 #include "ui/ui_profile_login.h"
 
-#include <stdio.h>
 #include <string.h>
 #include <time.h>
 
 #include <psp2/common_dialog.h>
 #include <psp2/ime_dialog.h>
+#include <vita2d.h>
 
 #include "context.h"
 #include "psn_auth.h"
 #include "psn_background_refresh.h"
+#include "ui/ui_page_frame.h"
 #include "ui/ui_qr_panel.h"
 #include "ui/ui_settings_actions.h"
+#include "ui/ui_shapes.h"
 #include "ui/ui_text.h"
 #include "ui/ui_text_button.h"
 #include "ui/ui_theme.h"
 #include "ui/ui_toast.h"
 #include "ui/ui_utf16.h"
 
-/* Copy (SPEC 5) */
-static const char TITLE[] = "Phone Login Assist";
-static const char LABEL_CODE[] = "Code";
-static const char LABEL_URL[] = "URL";
-static const char CODE_PLACEHOLDER[] = "Paste redirect URL/code";
-/** The URL line is a deliberate short display form; the full authorize URL stays in psn_auth for
- * the QR code (SPEC 6, flag 3). */
-static const char URL_DISPLAY[] = "my.account.sony.com/sso/ca/authorize";
+/* Copy (SPEC 5). The column's text is broken into lines as the mock breaks it; each list ends
+ * with NULL. */
+static const char TITLE[] = "Sign in to PSN";
+static const char *const HEADLINE[] = {"Scan with your phone's", "camera app, not the PS App",
+                                       NULL};
+static const char *const HEADLINE_FAILED[] = {"Cancel the login and try again", NULL};
+static const char *const INTRO[] = {"Sign in on your phone. The page you land on has",
+                                    "an address like this:", NULL};
+/** A made-up address, in three parts: the middle one is the code the user has to type. */
+static const char EXAMPLE_HEAD[] = "\xE2\x80\xA6redirect?code=";
+static const char EXAMPLE_CODE[] = "v3.AbC123";
+static const char EXAMPLE_TAIL[] = "&cid=\xE2\x80\xA6";
+static const char *const AFTER[] = {"Tap the address on your phone to see all of it. Then",
+                                    "choose Enter code and type the part after code=,", "up to &.",
+                                    NULL};
+static const char *const ERROR_FAILED[] = {"That did not work. Sign in again on your phone,",
+                                           "then enter the new code.", NULL};
+static const char *const ERROR_EMPTY[] = {"Nothing was entered.", NULL};
+static const char *const ERROR_KEYBOARD[] = {"Could not open text input", NULL};
 static const char BUTTON_ENTER[] = "Enter code";
 static const char BUTTON_CANCEL[] = "Cancel login";
-static const char HINT_ENTER[] = "Enter code";
-static const char HINT_QR[] = "QR";
-static const char HINT_CANCEL[] = "Cancel login";
-static const char KEYBOARD_TITLE[] = "Paste full redirect URL";
-static const char TOAST_QR_SHOWN[] = "QR shown. Scan it with your phone.";
-static const char TOAST_QR_HIDDEN[] = "QR hidden. Press Start to show it again.";
-static const char TOAST_QR_FAILED[] = "Could not draw the QR code. Cancel and try again.";
-static const char TOAST_NO_INPUT[] = "No URL/code entered";
-static const char TOAST_KEYBOARD_FAILED[] = "Could not open text input";
+static const char KEYBOARD_TITLE[] = "Enter the code or the whole address";
 static const char TOAST_COMPLETE[] = "PSN login complete";
-static const char TOAST_FAILED[] = "PSN login failed";
 static const char TOAST_CANCELED[] = "PSN login canceled";
 
 /** Characters the keyboard returns at most, and bytes of the UTF-8 text made from them. */
 #define KEYBOARD_CHARS 1024
 #define KEYBOARD_TEXT_MAX 1200
-/** Longest Code the login can hold (psn_auth's user_code buffer). */
-#define CODE_MAX 64
-
-/** One numbered step: words, then optionally a button glyph and the words after it. */
-typedef struct login_step_t {
-  const char *number;
-  const char *head;  ///< "" when the step opens with the glyph
-  uint32_t glyph;    ///< a UiButton action, or 0 for a step without one
-  const char *tail;
-} LoginStep;
-
-static const LoginStep STEPS[] = {
-    {"1", "Press", UI_BTN_FILTER, "to show or hide the QR code"},
-    {"2", "Scan the QR code with your phone and sign in", 0, NULL},
-    {"3", "Press", UI_BTN_CONFIRM, "and paste the redirect URL or code"},
-};
-#define STEP_COUNT UI_LOGIN_STEP_COUNT
-_Static_assert(UI_LOGIN_STEP_COUNT == (int)(sizeof(STEPS) / sizeof(STEPS[0])),
-               "UI_LOGIN_STEP_COUNT must match STEPS");
 
 /* ============================================================================
  * State
  * ============================================================================ */
 
 static bool s_was_active = false;
-static bool s_qr_shown = true;
+/** The error lines shown above the buttons; NULL when there is none. */
+static const char *const *s_error = NULL;
 
 static bool s_keyboard_open = false;
 static SceWChar16 s_keyboard_text[KEYBOARD_CHARS];
 static SceWChar16 s_keyboard_title[sizeof(KEYBOARD_TITLE)];
 
-/** Layout, measured once the fonts are up and again when the Confirm glyph changes. */
+/** Set up once the fonts are loaded: the buttons and where the example's parts start. */
 static bool s_layout_ready = false;
-static bool s_layout_circle = false;
-static int s_glyph_x[STEP_COUNT];
-static int s_tail_x[STEP_COUNT];
-static int s_value_x = 0;
+static int s_code_x = 0;
+static int s_code_w = 0;
+static int s_tail_x = 0;
 static UiTextButton s_btn_enter;
 static UiTextButton s_btn_cancel;
-
-/** The Code the line shows and the part of it that fits, shortened when the code changes. */
-static char s_code_raw[CODE_MAX];
-static char s_code_fit[CODE_MAX];
 
 bool ui_profile_login_showing(void) {
   return psn_auth_device_login_active();
@@ -105,63 +86,23 @@ bool ui_profile_login_busy(void) {
  * Layout
  * ============================================================================ */
 
-/** Place the glyph and the tail of each step, in x from the start of the steps column. */
-static void layout_steps(void) {
-  for (int i = 0; i < STEP_COUNT; i++) {
-    const LoginStep *step = &STEPS[i];
-    int x = UI_LOGIN_STEPS_X + UI_LOGIN_STEP_NUM_W;
-    if (step->head[0] && step->glyph)
-      x += ui_text_face_width(UI_FACE_T16, step->head) + UI_LOGIN_GLYPH_GAP;
-    s_glyph_x[i] = x;
-    s_tail_x[i] = x + ui_hint_row_glyph_width(step->glyph) + UI_LOGIN_GLYPH_GAP;
-  }
+/** Set @btn up as a column-wide button at @y with the glyph of @action before its label. */
+static void init_button(UiTextButton *btn, const char *label, uint32_t action, int y) {
+  ui_text_button_init(btn, label, UI_LOGIN_COL_X, y);
+  ui_text_button_set_width(btn, UI_LOGIN_COL_W);
+  btn->glyph = action;
 }
 
-/** Measure what depends on the fonts and the Confirm glyph, when that has not been done yet. */
+/** Measure what depends on the fonts, once. */
 static void ensure_layout(void) {
-  if (s_layout_ready && s_layout_circle == context.config.circle_btn_confirm)
+  if (s_layout_ready)
     return;
-  layout_steps();
-  const int code_w = ui_text_face_width(UI_FACE_T16, LABEL_CODE);
-  const int url_w = ui_text_face_width(UI_FACE_T16, LABEL_URL);
-  s_value_x = UI_LOGIN_STEPS_X + (code_w > url_w ? code_w : url_w) + UI_LOGIN_INFO_GAP;
-  if (!s_layout_ready) {
-    int x = UI_PAGE_PANE_X;
-    UiTextButton *buttons[] = {&s_btn_enter, &s_btn_cancel};
-    const char *labels[] = {BUTTON_ENTER, BUTTON_CANCEL};
-    for (int i = 0; i < 2; i++) {
-      ui_text_button_init(buttons[i], labels[i], x, UI_LOGIN_BUTTONS_Y);
-      x += buttons[i]->visible.w + UI_LOGIN_BUTTON_GAP;
-    }
-  }
+  init_button(&s_btn_enter, BUTTON_ENTER, UI_BTN_CONFIRM, UI_LOGIN_ENTER_Y);
+  init_button(&s_btn_cancel, BUTTON_CANCEL, UI_BTN_CLEAR, UI_LOGIN_CANCEL_Y);
+  s_code_x = UI_LOGIN_COL_X + UI_LOGIN_EXAMPLE_PAD + ui_text_face_width(UI_FACE_T16, EXAMPLE_HEAD);
+  s_code_w = ui_text_face_width(UI_FACE_T16, EXAMPLE_CODE);
+  s_tail_x = s_code_x + s_code_w;
   s_layout_ready = true;
-  s_layout_circle = context.config.circle_btn_confirm;
-}
-
-/**
- * fit_tail() - Copy the end of @text that fits @max_w into @out, dropping characters from the
- * front. A code too long for its line shows its tail: the part the user types last.
- */
-static void fit_tail(const char *text, int max_w, char *out, size_t cap) {
-  snprintf(out, cap, "%s", text);
-  const char *start = out;
-  while (*start && ui_text_face_width(UI_FACE_T16, start) > max_w) {
-    start++;
-    while (((unsigned char)*start & 0xC0) == 0x80)
-      start++;
-  }
-  memmove(out, start, strlen(start) + 1);
-}
-
-/** Refit the Code line when the code (or its placeholder) is not the one fitted last. */
-static void update_code_line(void) {
-  const char *code = psn_auth_device_user_code();
-  if (!code[0])
-    code = CODE_PLACEHOLDER;
-  if (strncmp(s_code_raw, code, sizeof(s_code_raw) - 1) == 0)
-    return;
-  snprintf(s_code_raw, sizeof(s_code_raw), "%s", code);
-  fit_tail(s_code_raw, UI_LOGIN_COLUMN_RIGHT - s_value_x, s_code_fit, sizeof(s_code_fit));
 }
 
 /* ============================================================================
@@ -172,6 +113,7 @@ static void update_code_line(void) {
 static void open_keyboard(void) {
   if (s_keyboard_open)
     return;
+  s_error = NULL;
   memset(s_keyboard_text, 0, sizeof(s_keyboard_text));
   for (size_t i = 0; i < sizeof(KEYBOARD_TITLE); i++)
     s_keyboard_title[i] = (SceWChar16)KEYBOARD_TITLE[i];
@@ -191,26 +133,26 @@ static void open_keyboard(void) {
   const int ret = sceImeDialogInit(&param);
   if (ret < 0) {
     LOGE("PSN login: the keyboard did not open: 0x%08x", (unsigned int)ret);
-    ui_toast_show(TOAST_KEYBOARD_FAILED, UI_TOAST_ERR);
+    s_error = ERROR_KEYBOARD;
     return;
   }
   s_keyboard_open = true;
 }
 
-/** Hand the pasted redirect URL or code to psn_auth and say how it went. */
+/** Hand the entered redirect URL or code to psn_auth. A failure keeps the view and says so;
+ * psn_auth has logged the reason. */
 static void submit_text(const char *text) {
   if (!text[0]) {
-    ui_toast_show(TOAST_NO_INPUT, UI_TOAST_PLAIN);
+    s_error = ERROR_EMPTY;
     return;
   }
-  if (psn_auth_submit_authorization_response(text, (uint64_t)time(NULL))) {
-    ui_settings_persist_config();
-    ui_toast_show(TOAST_COMPLETE, UI_TOAST_OK);
-    psn_background_refresh_begin(PSN_REFRESH_LOGIN, NULL);
+  if (!psn_auth_submit_authorization_response(text, (uint64_t)time(NULL))) {
+    s_error = ERROR_FAILED;
     return;
   }
-  const char *error = psn_auth_last_error();
-  ui_toast_show(error && error[0] ? error : TOAST_FAILED, UI_TOAST_ERR);
+  ui_settings_persist_config();
+  ui_toast_show(TOAST_COMPLETE, UI_TOAST_OK);
+  psn_background_refresh_begin(PSN_REFRESH_LOGIN, NULL);
 }
 
 void ui_profile_login_poll(void) {
@@ -228,16 +170,6 @@ void ui_profile_login_poll(void) {
   submit_text(text);
 }
 
-/** Show or hide the QR code and say so; when it cannot be drawn, say that instead. */
-static void toggle_qr(void) {
-  if (!ui_qr_panel_ready()) {
-    ui_toast_show(TOAST_QR_FAILED, UI_TOAST_ERR);
-    return;
-  }
-  s_qr_shown = !s_qr_shown;
-  ui_toast_show(s_qr_shown ? TOAST_QR_SHOWN : TOAST_QR_HIDDEN, UI_TOAST_PLAIN);
-}
-
 static void cancel_login(void) {
   psn_auth_cancel_device_login();
   ui_toast_show(TOAST_CANCELED, UI_TOAST_PLAIN);
@@ -250,68 +182,59 @@ static void cancel_login(void) {
 void ui_profile_login_update(void) {
   const bool active = psn_auth_device_login_active();
   if (active && !s_was_active)
-    s_qr_shown = true;
+    s_error = NULL;
   s_was_active = active;
-
-  const char *url = active ? psn_auth_device_verification_url() : NULL;
-  if (ui_qr_panel_set_url(url) && url && url[0] && !ui_qr_panel_ready())
-    ui_toast_show(TOAST_QR_FAILED, UI_TOAST_ERR);
+  ui_qr_panel_set_url(active ? psn_auth_device_verification_url() : NULL);
 }
 
 void ui_profile_login_input(const UiInput *in) {
   ensure_layout();
-  const bool enter_tapped = ui_text_button_input(&s_btn_enter, in) == UI_EVENT_ACTIVATED;
+  /* Without a code to scan there is nothing to enter, and Enter code is not there. */
+  const bool can_enter = ui_qr_panel_ready();
+  const bool enter_tapped =
+      can_enter && ui_text_button_input(&s_btn_enter, in) == UI_EVENT_ACTIVATED;
   const bool cancel_tapped = ui_text_button_input(&s_btn_cancel, in) == UI_EVENT_ACTIVATED;
-  const UiRect qr_rect = {UI_PAGE_PANE_X, UI_LOGIN_QR_Y, UI_QR_BOX, UI_QR_BOX};
-  const bool qr_tapped = ui_touch_tap(in) && ui_rect_contains(qr_rect, in->touch.x, in->touch.y);
 
-  if (enter_tapped || (in->pressed & UI_BTN_CONFIRM))
+  if (enter_tapped || (can_enter && (in->pressed & UI_BTN_CONFIRM)))
     open_keyboard();
-  else if (qr_tapped || (in->pressed & UI_BTN_FILTER))
-    toggle_qr();
   else if (cancel_tapped || (in->pressed & UI_BTN_CLEAR))
     cancel_login();
 }
 
-int ui_profile_login_hints(UiHintItem out[UI_HINT_MAX_ITEMS]) {
-  out[0] = (UiHintItem){.action = UI_BTN_CONFIRM, .label = HINT_ENTER};
-  out[1] = (UiHintItem){.action = UI_BTN_FILTER, .label = HINT_QR};
-  out[2] = (UiHintItem){.action = UI_BTN_CLEAR, .label = HINT_CANCEL};
-  return 3;
+/** Draw the NULL-terminated @lines of the column in @face, the first line's top at @y. */
+static void draw_lines(const char *const *lines, UiFace face, int y, int line_h, uint32_t color) {
+  for (int i = 0; lines[i]; i++)
+    ui_text_draw_face_centered_v(face, UI_LOGIN_COL_X, y + i * line_h, line_h, color, lines[i]);
 }
 
-/** Draw step @index: its number, its words and its glyph, on its own line of the steps column. */
-static void draw_step(int index) {
-  const LoginStep *step = &STEPS[index];
-  const int y = UI_LOGIN_QR_Y + index * UI_LOGIN_STEP_PITCH;
-  ui_text_draw_face_centered_v(UI_FACE_T16, UI_LOGIN_STEPS_X, y, UI_T16_LINE, UI_TEXT_2,
-                               step->number);
-  if (step->head[0]) {
-    ui_text_draw_face_centered_v(UI_FACE_T16, UI_LOGIN_STEPS_X + UI_LOGIN_STEP_NUM_W, y,
-                                 UI_T16_LINE, UI_TEXT_2, step->head);
-  }
-  if (!step->glyph)
-    return;
-  ui_hint_row_glyph_draw(step->glyph, s_glyph_x[index], y, UI_T16_LINE, UI_TEXT);
-  ui_text_draw_face_centered_v(UI_FACE_T16, s_tail_x[index], y, UI_T16_LINE, UI_TEXT_2, step->tail);
-}
-
-/** Draw one "Code" or "URL" line of the text column: label and value, the line top at @y. */
-static void draw_info_line(int y, const char *label, uint32_t value_color, const char *value) {
-  ui_text_draw_face_centered_v(UI_FACE_T16, UI_LOGIN_STEPS_X, y, UI_T16_LINE, UI_TEXT_3, label);
-  ui_text_draw_face_centered_v(UI_FACE_T16, s_value_x, y, UI_T16_LINE, value_color, value);
+/** Draw the example address in its box, the code standing out and underlined. */
+static void draw_example(void) {
+  const UiRect box = {UI_LOGIN_COL_X, UI_LOGIN_EXAMPLE_Y, UI_LOGIN_COL_W, UI_LOGIN_EXAMPLE_H};
+  ui_shape9_draw(UI_SHAPE9_SM, box, UI_PANEL);
+  ui_text_draw_face_centered_v(UI_FACE_T16, UI_LOGIN_COL_X + UI_LOGIN_EXAMPLE_PAD, box.y, box.h,
+                               UI_TEXT_3, EXAMPLE_HEAD);
+  ui_text_draw_face_centered_v(UI_FACE_T16, s_code_x, box.y, box.h, UI_TEXT, EXAMPLE_CODE);
+  ui_text_draw_face_centered_v(UI_FACE_T16, s_tail_x, box.y, box.h, UI_TEXT_3, EXAMPLE_TAIL);
+  vita2d_draw_rectangle((float)s_code_x, (float)(box.y + UI_LOGIN_UNDERLINE_Y), (float)s_code_w,
+                        (float)UI_LW2, UI_TEXT);
 }
 
 void ui_profile_login_draw(void) {
   ensure_layout();
-  update_code_line();
-  ui_text_draw_face_centered_v(UI_FACE_T20, UI_PAGE_PANE_X, UI_BODY_Y, UI_LOGIN_TITLE_H, UI_TEXT,
+  const bool can_enter = ui_qr_panel_ready();
+  ui_page_frame_wash_draw();
+  ui_qr_panel_draw(UI_LOGIN_QR_X, UI_LOGIN_TOP_Y);
+  ui_text_draw_face_centered_v(UI_FACE_T16, UI_LOGIN_COL_X, UI_LOGIN_TOP_Y, UI_T16_LINE, UI_TEXT_3,
                                TITLE);
-  ui_qr_panel_draw(UI_PAGE_PANE_X, UI_LOGIN_QR_Y, s_qr_shown);
-  for (int i = 0; i < STEP_COUNT; i++)
-    draw_step(i);
-  draw_info_line(UI_LOGIN_INFO_Y, LABEL_CODE, UI_TEXT, s_code_fit);
-  draw_info_line(UI_LOGIN_INFO_Y + UI_T16_LINE, LABEL_URL, UI_TEXT_2, URL_DISPLAY);
-  ui_text_button_draw(&s_btn_enter);
+  draw_lines(can_enter ? HEADLINE : HEADLINE_FAILED, UI_FACE_T28, UI_LOGIN_HEADLINE_Y, UI_T28_LINE,
+             UI_TEXT);
+  if (can_enter) {
+    draw_lines(INTRO, UI_FACE_T16, UI_LOGIN_INTRO_Y, UI_T16_LINE, UI_TEXT_2);
+    draw_example();
+    draw_lines(AFTER, UI_FACE_T16, UI_LOGIN_AFTER_Y, UI_T16_LINE, UI_TEXT_2);
+    if (s_error)
+      draw_lines(s_error, UI_FACE_T16, UI_LOGIN_ERROR_Y, UI_T16_LINE, UI_ERR);
+    ui_text_button_draw(&s_btn_enter);
+  }
   ui_text_button_draw(&s_btn_cancel);
 }
