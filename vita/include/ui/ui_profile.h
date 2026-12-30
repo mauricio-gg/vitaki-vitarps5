@@ -6,7 +6,7 @@
  * identity block under it, a C08 SettingRow pane on the right, a description line for the focused
  * row, the hint row and the C15 toast. Rows are described by data in the group tables of
  * ui_profile.c, as on the Settings page. While a PSN phone login runs, the PlayStation Network
- * group shows the login pane of ui_profile_login.c in place of its rows.
+ * group is replaced by the full-screen view of ui_profile_login.c.
  */
 
 #pragma once

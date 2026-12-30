@@ -17,7 +17,7 @@
 #include "ui/ui_text.h"
 #include "ui/ui_theme.h"
 
-static const char HIDDEN_TEXT[] = "QR hidden";
+static const char FAILED_TEXT[] = "Could not draw the QR code";
 
 /** The modules, white where the code is dark, tinted UI_QR_INK at draw time. UI_QR_BOX square. */
 static vita2d_texture *s_art = NULL;
@@ -27,8 +27,8 @@ static bool s_ready = false;
 /** Side of the plate in pixels, and its offset inside the slot; set by build(). */
 static int s_plate_px = 0;
 static int s_plate_origin = 0;
-/** Width of HIDDEN_TEXT, measured on the first hidden draw. */
-static int s_hidden_w = -1;
+/** Width of FAILED_TEXT, measured on the first draw that shows it. */
+static int s_failed_w = -1;
 
 /** Create the art texture the first time it is needed. @return true when it exists */
 static bool ensure_art(void) {
@@ -84,6 +84,8 @@ static void build(void) {
   }
   if (!ensure_art())
     return;
+  /* An earlier code may have been drawn from this texture: the GPU must be done with it. */
+  vita2d_wait_rendering_done();
   /* The code and the plate share one origin, so odd leftovers cannot misalign them. */
   s_plate_px = module_px * (s_qr.size + 2 * UI_QR_QUIET_MODULES);
   s_plate_origin = (UI_QR_BOX - s_plate_px) / 2;
@@ -93,31 +95,30 @@ static void build(void) {
        s_qr.size, s_qr.size, module_px, s_plate_px, UI_QR_BOX, url_len);
 }
 
-bool ui_qr_panel_set_url(const char *url) {
+void ui_qr_panel_set_url(const char *url) {
   if (!url)
     url = "";
   if (strncmp(s_url, url, sizeof(s_url)) == 0)
-    return false;
+    return;
   snprintf(s_url, sizeof(s_url), "%s", url);
   build();
-  return true;
 }
 
 bool ui_qr_panel_ready(void) {
   return s_ready;
 }
 
-void ui_qr_panel_draw(int x, int y, bool show) {
-  const UiRect box = {x, y, UI_QR_BOX, UI_QR_BOX};
-  if (show && s_ready) {
+void ui_qr_panel_draw(int x, int y) {
+  if (s_ready) {
     const UiRect plate = {x + s_plate_origin, y + s_plate_origin, s_plate_px, s_plate_px};
     ui_shape9_draw(UI_SHAPE9_SM, plate, UI_QR_PLATE);
     vita2d_draw_texture_tint(s_art, (float)x, (float)y, UI_QR_INK);
     return;
   }
-  if (s_hidden_w < 0)
-    s_hidden_w = ui_text_face_width(UI_FACE_T16, HIDDEN_TEXT);
+  if (s_failed_w < 0)
+    s_failed_w = ui_text_face_width(UI_FACE_T20, FAILED_TEXT);
+  const UiRect box = {x, y, UI_QR_BOX, UI_QR_BOX};
   ui_shape9_draw(UI_SHAPE9_SM, box, UI_QR_HIDDEN);
-  ui_text_draw_face_centered_v(UI_FACE_T16, x + (UI_QR_BOX - s_hidden_w) / 2, y, UI_QR_BOX,
-                               UI_TEXT_3, HIDDEN_TEXT);
+  ui_text_draw_face_centered_v(UI_FACE_T20, x + (UI_QR_BOX - s_failed_w) / 2, y, UI_QR_BOX, UI_TEXT,
+                               FAILED_TEXT);
 }

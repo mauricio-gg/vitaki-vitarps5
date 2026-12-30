@@ -63,7 +63,6 @@ typedef struct {
   PsnAuthState state;
   char last_error[192];
   char device_code[256];
-  char user_code[64];
   char verification_url[AUTH_VERIFICATION_URL_MAX];
   uint64_t device_code_expires_at_unix;
   uint64_t next_poll_unix;
@@ -598,7 +597,6 @@ static bool json_get_uint64(const char *json, const char *key, uint64_t *out) {
 
 static void clear_device_flow_fields(void) {
   g_psn_auth.device_code[0] = '\0';
-  g_psn_auth.user_code[0] = '\0';
   g_psn_auth.verification_url[0] = '\0';
   g_psn_auth.device_code_expires_at_unix = 0;
   g_psn_auth.next_poll_unix = 0;
@@ -760,10 +758,6 @@ bool psn_auth_device_login_active(void) {
   return psn_auth_rules_login_in_progress(g_psn_auth.state);
 }
 
-const char *psn_auth_device_user_code(void) {
-  return g_psn_auth.user_code;
-}
-
 const char *psn_auth_device_verification_url(void) {
   return g_psn_auth.verification_url;
 }
@@ -864,7 +858,6 @@ bool psn_auth_begin_device_login(uint64_t now_unix) {
     return false;
   }
   LOGD("PSN auth authorize URL: %s", g_psn_auth.verification_url);
-  snprintf(g_psn_auth.user_code, sizeof(g_psn_auth.user_code), "%s", "Paste redirect URL/code");
   g_psn_auth.device_code_expires_at_unix = now_unix + (10 * 60);
   g_psn_auth.state = PSN_AUTH_STATE_DEVICE_LOGIN_PENDING;
   psn_auth_clear_error();

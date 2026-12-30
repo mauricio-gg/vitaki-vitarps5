@@ -934,37 +934,31 @@ typedef enum ui_face_t {
 #define UI_PIN_TEXT_MAX 160
 
 /* ============================================================================
- * C18 QrPanel (ui_qr_panel.c): the layout slot the panel owns, square. The code is drawn at a
- * whole number of pixels per module on a white plate that wraps it with UI_QR_QUIET_MODULES
- * modules of white on every side, both centred in the slot.
+ * Phone login (ui_profile_login.c, SPEC 3.7): the full-screen view shown while a login runs. The
+ * QR panel (UI_QR_BOX square, ui_qr_panel.h) sits at the left; the column beside it holds the
+ * words and, at its bottom, the two buttons.
  * ============================================================================ */
 
-#define UI_QR_BOX 216
-#define UI_QR_QUIET_MODULES 2
-
-/* ============================================================================
- * Phone login (ui_profile_login.c, SPEC 3.7): the pane the PlayStation Network group shows while
- * a login runs. The title is one line. Under it the QR slot sits at the left and the text column
- * fills the rest of the pane: the three steps, then the Code and URL lines under them. The two
- * buttons sit on their own row below, at least UI_S2 under the QR slot.
- * ============================================================================ */
-
-#define UI_LOGIN_TITLE_H 32
-#define UI_LOGIN_QR_Y (UI_BODY_Y + UI_LOGIN_TITLE_H + UI_S1)
-#define UI_LOGIN_STEPS_X (UI_PAGE_PANE_X + UI_QR_BOX + UI_S2)
-/** Right edge of the text column: the right edge of the pane. */
-#define UI_LOGIN_COLUMN_RIGHT (UI_PAGE_PANE_X + UI_PAGE_PANE_W)
-#define UI_LOGIN_STEP_COUNT 3
-#define UI_LOGIN_STEP_PITCH (UI_T16_LINE + UI_S1)
-/** Width of the step number column, and the gap around a glyph drawn inside a step. */
-#define UI_LOGIN_STEP_NUM_W 18
-#define UI_LOGIN_GLYPH_GAP 4
-/** Top of the Code line: UI_S2 under the last step. */
-#define UI_LOGIN_INFO_Y \
-  (UI_LOGIN_QR_Y + (UI_LOGIN_STEP_COUNT - 1) * UI_LOGIN_STEP_PITCH + UI_T16_LINE + UI_S2)
-#define UI_LOGIN_INFO_GAP UI_S2
-#define UI_LOGIN_BUTTONS_Y 432
-#define UI_LOGIN_BUTTON_GAP UI_S2
+#define UI_LOGIN_QR_X 20
+/** Top of the QR panel and of the column. */
+#define UI_LOGIN_TOP_Y 19
+#define UI_LOGIN_COL_X 549
+#define UI_LOGIN_COL_W 363
+/** The two-line T28 headline, under the "Sign in to PSN" line. */
+#define UI_LOGIN_HEADLINE_Y (UI_LOGIN_TOP_Y + UI_T16_LINE + UI_S2)
+/** The two lines that introduce the example address. */
+#define UI_LOGIN_INTRO_Y (UI_LOGIN_HEADLINE_Y + 2 * UI_T28_LINE + UI_S3)
+/** The box holding the example address, its text padding and the code's underline, from its top. */
+#define UI_LOGIN_EXAMPLE_Y (UI_LOGIN_INTRO_Y + 2 * UI_T16_LINE + UI_S1)
+#define UI_LOGIN_EXAMPLE_H 40
+#define UI_LOGIN_EXAMPLE_PAD UI_S2
+#define UI_LOGIN_UNDERLINE_Y 27
+/** The three lines saying what to type, and the error under them. */
+#define UI_LOGIN_AFTER_Y (UI_LOGIN_EXAMPLE_Y + UI_LOGIN_EXAMPLE_H + UI_S2)
+#define UI_LOGIN_ERROR_Y (UI_LOGIN_AFTER_Y + 3 * UI_T16_LINE + UI_S2)
+/** Cancel login ends where the QR panel ends; Enter code is UI_S1 above it. */
+#define UI_LOGIN_CANCEL_Y (UI_LOGIN_TOP_Y + UI_QR_BOX - UI_BUTTON_H)
+#define UI_LOGIN_ENTER_Y (UI_LOGIN_CANCEL_Y - UI_S1 - UI_BUTTON_H)
 
 /* ============================================================================
  * Connecting screen (ui_connecting.c, SPEC 3.4)

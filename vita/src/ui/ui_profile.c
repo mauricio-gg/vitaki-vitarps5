@@ -6,6 +6,8 @@
  * read its value and what it does. A group is a table of rows. The PlayStation Network group lists
  * every row it can ever show and each row says when it is visible, so the PSN state alone decides
  * which ones are on the page. The Account group's words and actions are in ui_profile_account.c.
+ * While a phone login runs, the PlayStation Network group is replaced by the full-screen view of
+ * ui_profile_login.c.
  */
 
 #include "ui/ui_profile.h"
@@ -100,8 +102,6 @@ static const char HINT_CHANGE[] = "Change";
 static const char HINT_GROUP[] = "Group";
 static const char HINT_BACK[] = "Back";
 static const char PSN_LOGIN_FAILED[] = "PSN login could not start";
-static const char PSN_LOGIN_STARTED[] =
-    "Scan QR on phone, then press %s to paste the full redirect URL";
 static const char PSN_HOSTS_REFRESHED[] = "PSN internet host list refreshed";
 static const char PSN_HOSTS_FAILED[] = "PSN internet host refresh failed";
 static const char PSN_LOGGED_OUT[] = "PSN login removed";
@@ -242,11 +242,6 @@ static bool psn_offers_login(void) {
   return s_psn_state == PSN_AUTH_STATE_LOGGED_OUT || s_psn_state == PSN_AUTH_STATE_ERROR;
 }
 
-/** The Confirm button's name for a toast, which cannot draw the glyph. */
-static const char *confirm_button_name(void) {
-  return context.config.circle_btn_confirm ? "Circle" : "Cross";
-}
-
 /** Sign in: a saved token that refreshes needs nothing more; otherwise start the phone login. */
 static void psn_log_in(void) {
   const uint64_t now = (uint64_t)time(NULL);
@@ -255,12 +250,9 @@ static void psn_log_in(void) {
   UI_WORK_NOTE("psn_token", work_start_us);
   if (refreshed)
     return;
-  if (psn_auth_begin_device_login(now)) {
-    char text[UI_TOAST_TEXT_MAX];
-    snprintf(text, sizeof(text), PSN_LOGIN_STARTED, confirm_button_name());
-    ui_toast_show(text, UI_TOAST_PLAIN);
+  /* A login that started needs no words here: its full-screen view takes over. */
+  if (psn_auth_begin_device_login(now))
     return;
-  }
   const char *error = psn_auth_last_error();
   ui_toast_show(error && error[0] ? error : PSN_LOGIN_FAILED, UI_TOAST_ERR);
 }
@@ -652,15 +644,13 @@ static bool handle_group_event(UiEvent event, bool tapped) {
  * Draw
  * ============================================================================ */
 
-/** True while the phone login replaces the PlayStation Network rows. */
-static bool login_pane_shows(void) {
+/** True while the phone login view replaces the page. */
+static bool login_view_shows(void) {
   return s_group == UI_PROFILE_GROUP_PSN && ui_profile_login_showing();
 }
 
 /** Fill @out with the hints for what is focused (SPEC 3.7) and return how many. */
 static int build_hints(UiHintItem out[UI_HINT_MAX_ITEMS]) {
-  if (login_pane_shows())
-    return ui_profile_login_hints(out);
   int n = 0;
   if (!s_pane_focus) {
     out[n++] = (UiHintItem){.action = UI_BTN_CONFIRM, .label = HINT_OPEN, .dim = s_pane.count == 0};
@@ -689,6 +679,65 @@ static void draw_description(void) {
   }
 }
 
+/** Input for the page: the hint row, the back chevron, the group list and the row pane.
+ * @return true when the page should go back to Home */
+static bool handle_page_input(UiInput *in) {
+  /* A tapped hint acts as that button pressed in one frame; the D-pad hint has no action. */
+  const uint32_t tapped = ui_hint_row_tap(&s_hints, in);
+  if (tapped) {
+    in->pressed |= tapped & ~(uint32_t)UI_BTN_DPAD;
+    in->touch.pressed = false;
+    in->touch.released = false;
+    in->touch.down = false;
+  }
+
+  /* The back chevron is a small control and wins over everything under it, so a tap on it reaches
+   * nothing else. */
+  const bool back_tapped = ui_page_frame_back_tapped(in);
+  if (back_tapped) {
+    in->touch.pressed = false;
+    in->touch.released = false;
+    in->touch.down = false;
+  }
+
+  /* Keys go to the column that has focus, so one press never acts twice; L and R always reach
+   * the group list, and touch reaches both. */
+  UiInput pane_in = *in;
+  UiInput group_in = *in;
+  if (s_pane_focus) {
+    group_in.pressed &= UI_BTN_L | UI_BTN_R;
+    group_in.repeat = 0;
+  } else {
+    pane_in.pressed = 0;
+    pane_in.repeat = 0;
+  }
+
+  handle_pane_event(ui_setting_list_input(&s_pane, &pane_in));
+  const bool back = handle_group_event(ui_group_list_input(&s_groups, &group_in), ui_touch_tap(in));
+  return back || back_tapped;
+}
+
+/** Draw the page: frame, group list, identity, the row pane, the hint row and the toast. */
+static void draw_page(void) {
+  ui_page_frame_draw(UI_PAGE_ICON_PROFILE, TITLE);
+  ui_page_frame_back_draw();
+  ui_top_bar_draw(NULL);
+  ui_group_list_draw(&s_groups);
+  draw_identity();
+  ui_setting_list_draw(&s_pane);
+  ui_scroll_indicator_draw(UI_PAGE_SCROLL_X, UI_PAGE_BODY_Y, UI_PAGE_PANE_H, s_pane.count,
+                           UI_PAGE_PANE_ROWS, s_pane.scroll);
+  /* The toast covers the description's place, so the description waits until it is gone. */
+  if (!ui_toast_active())
+    draw_description();
+
+  UiHintItem hints[UI_HINT_MAX_ITEMS];
+  const int hint_count = build_hints(hints);
+  ui_hint_row_layout(&s_hints, hints, hint_count);
+  ui_hint_row_draw(&s_hints);
+  ui_toast_draw();
+}
+
 /* ============================================================================
  * Frame
  * ============================================================================ */
@@ -699,58 +748,25 @@ UIScreenType ui_profile_frame(void) {
   const bool keyboard_was_open = ui_profile_login_busy() || ui_profile_account_busy();
   ui_profile_login_poll();
   ui_profile_account_poll();
-  ui_profile_login_update();
 
-  /* A tapped hint acts as that button pressed in one frame; the D-pad hint has no action. */
   /* Plain if/else rather than a ternary: cppcheck cannot parse a compound literal in one. */
   UiInput in = {0};
   if (!keyboard_was_open) {
     in = *ui_input_snapshot();
   }
-  const uint32_t tapped = ui_hint_row_tap(&s_hints, &in);
-  if (tapped) {
-    in.pressed |= tapped & ~(uint32_t)UI_BTN_DPAD;
-    in.touch.pressed = false;
-    in.touch.released = false;
-    in.touch.down = false;
-  }
 
-  /* The back chevron is a small control and wins over everything under it, the login pane
-   * included, so a tap on it reaches nothing else. */
-  const bool back_tapped = ui_page_frame_back_tapped(&in);
-  if (back_tapped) {
-    in.touch.pressed = false;
-    in.touch.released = false;
-    in.touch.down = false;
-  }
-
-  /* The login pane takes the face buttons and touch whatever had focus (its buttons are touch
-   * targets and take no controller focus), so the focus stays with the pane while it shows. */
-  const bool login_in = login_pane_shows();
-  if (login_in) {
-    s_pane_focus = true;
+  /* The login view replaces the page, so nothing of the page takes input behind it. Cancel goes
+   * back to Home; the login keeps waiting and the view shows again on return. */
+  bool back = false;
+  if (login_view_shows()) {
     ui_profile_login_input(&in);
-  }
-
-  /* Keys go to the column that has focus, so one press never acts twice; L and R always reach
-   * the group list, and touch reaches both. */
-  UiInput pane_in = in;
-  UiInput group_in = in;
-  if (s_pane_focus) {
-    group_in.pressed &= UI_BTN_L | UI_BTN_R;
-    group_in.repeat = 0;
+    back = (in.pressed & UI_BTN_CANCEL) != 0;
   } else {
-    pane_in.pressed = 0;
-    pane_in.repeat = 0;
+    back = handle_page_input(&in);
   }
+  ui_profile_login_update();
 
-  if (!login_in)
-    handle_pane_event(ui_setting_list_input(&s_pane, &pane_in));
-  bool back = handle_group_event(ui_group_list_input(&s_groups, &group_in), ui_touch_tap(&in));
-  /* Cancel goes back to Home; the login keeps running and its pane shows again on return. */
-  if (back_tapped || (login_in && (in.pressed & UI_BTN_CANCEL)))
-    back = true;
-  const bool login = login_pane_shows();
+  const bool login = login_view_shows();
   if (login)
     s_pane_focus = true;
 
@@ -761,27 +777,13 @@ UIScreenType ui_profile_frame(void) {
   s_groups.focused = !s_pane_focus;
   s_pane.active = s_pane_focus;
 
-  ui_page_frame_draw(UI_PAGE_ICON_PROFILE, TITLE);
-  ui_page_frame_back_draw();
-  ui_top_bar_draw(NULL);
-  ui_group_list_draw(&s_groups);
-  draw_identity();
   if (login) {
+    /* No hint row, so none of its tap rects may stay behind; no toast over the QR code. */
+    s_hints.count = 0;
     ui_profile_login_draw();
   } else {
-    ui_setting_list_draw(&s_pane);
-    ui_scroll_indicator_draw(UI_PAGE_SCROLL_X, UI_PAGE_BODY_Y, UI_PAGE_PANE_H, s_pane.count,
-                             UI_PAGE_PANE_ROWS, s_pane.scroll);
-    /* The toast covers the description's place, so the description waits until it is gone. */
-    if (!ui_toast_active())
-      draw_description();
+    draw_page();
   }
-
-  UiHintItem hints[UI_HINT_MAX_ITEMS];
-  const int hint_count = build_hints(hints);
-  ui_hint_row_layout(&s_hints, hints, hint_count);
-  ui_hint_row_draw(&s_hints);
-  ui_toast_draw();
 
   if (!back)
     return UI_SCREEN_TYPE_PROFILE;

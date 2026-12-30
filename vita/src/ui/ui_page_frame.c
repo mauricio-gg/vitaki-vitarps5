@@ -44,8 +44,12 @@ vita2d_texture *ui_page_frame_icon(UiPageIcon icon) {
   return s_icons[icon];
 }
 
-void ui_page_frame_draw(UiPageIcon icon, const char *title) {
+void ui_page_frame_wash_draw(void) {
   vita2d_draw_rectangle(0.0f, 0.0f, (float)VITA_WIDTH, (float)VITA_HEIGHT, UI_PAGE_WASH);
+}
+
+void ui_page_frame_draw(UiPageIcon icon, const char *title) {
+  ui_page_frame_wash_draw();
 
   if (icon >= 0 && icon < UI_PAGE_ICON_COUNT && s_icons[icon]) {
     vita2d_draw_texture_tint(s_icons[icon], (float)UI_MARGIN_X,
