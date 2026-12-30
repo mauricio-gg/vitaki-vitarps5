@@ -24,6 +24,9 @@ const char *ui_label_latency_mode(VitaChiakiLatencyMode mode);
 /** ui_label_on_off() - "On" or "Off". */
 const char *ui_label_on_off(bool on);
 
+/** ui_label_external_controller() - "Auto" or "Off". */
+const char *ui_label_external_controller(bool enabled);
+
 /** ui_label_background_blur() - "None", "Soft", "Strong" or "Dark". */
 const char *ui_label_background_blur(VitaChiakiBackgroundBlur blur);
 

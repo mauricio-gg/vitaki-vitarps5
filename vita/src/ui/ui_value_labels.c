@@ -60,6 +60,10 @@ const char *ui_label_on_off(bool on) {
   return on ? "On" : "Off";
 }
 
+const char *ui_label_external_controller(bool enabled) {
+  return enabled ? "Auto" : "Off";
+}
+
 const char *ui_label_background_blur(VitaChiakiBackgroundBlur blur) {
   switch (blur) {
     case VITA_BACKGROUND_BLUR_SOFT:

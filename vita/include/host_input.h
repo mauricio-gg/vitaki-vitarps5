@@ -10,6 +10,9 @@
 // specific USER core.
 #define VITA_INPUT_THREAD_PRIORITY 96
 
+/** True on a system that pairs external controllers (PS TV); false on a handheld Vita. */
+bool host_input_external_pad_supported(void);
+
 void *host_input_thread_func(void *user);
 void host_request_stream_stop_from_input(const char *reason);
 
