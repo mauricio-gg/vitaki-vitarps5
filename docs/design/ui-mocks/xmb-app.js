@@ -9,7 +9,7 @@ const S={
  conn:{ci:0,flow:[0,4,7],cur:0,play:false,all:false},
  rec:{attempt:2},
  scan:'searching',glass:'none',pop:null,toast:null,kb:null,unst:false,
- psn:'auth',pconn:'wifi',wifi:'3',qr:true,logout:false,exitStart:0,zoom:1
+ psn:'auth',pconn:'wifi',wifi:'3',lerr:'',noqr:false,logout:false,exitStart:0,zoom:1
 };
 let stageTimer=null,toastTimer=null,logoutTimer=null;
 const STAGES=[['Waking console','Sending wake signal'],['Authenticating with PSN','Validating account tokens'],['Fetching internet consoles','Loading remote-play capable devices'],['Creating PSN session','Creating cloud-assisted session'],['Preparing Remote Play','Negotiating session'],['Punching control channel','Establishing control tunnel'],['Punching data channel','Finalizing media tunnel'],['Starting stream','Launching video pipeline']];
@@ -21,7 +21,7 @@ const slide=(el,x,y,extra='')=>{el.style.transform=`translate3d(${x}px,${y}px,0)
 
 /* ---------------- chrome: layers, top bar, hint row ---------------- */
 const LAYERS=['home','page','ctrl','pin','conn','strm'];
-function showOnly(id){
+function showOnly(id){$('#screen').classList.remove('login-on');
  LAYERS.forEach(n=>$('#ly-'+n).style.display=n===id?'block':'none');
  const pageish=id==='page'||id==='ctrl'||id==='pin'||id==='conn';
  $('#rib').style.opacity=id==='strm'?0:1;
@@ -351,17 +351,17 @@ function rowVal(r,i){
 function paintPage(full){
  const P=S.pg,cfg=PG[P.kind],{rs,i:s,k}=curRow();P.row[k]=s;if(AC.arm&&(!rs[s]||rs[s].act!=='acclr')){AC.arm=false;clearTimeout(acTimer);return paintPage(full);}
  const login=P.kind==='profile'&&P.g===2&&psnState()==='await';
- $('#ly-page').innerHTML=`<span class="bk" data-do="pgback">${ico('back',24)}</span><div class="ptitle"><img src="${cfg.icon}" alt=""><h1>${cfg.title}</h1></div><div class="prule"></div>${P.kind==='profile'?`<div class="ident"><span class="av"><img src="icons/profile.svg" alt=""></span><span class="it"><b style="${acActive()?'':'color:var(--err)'}">${acMask(acActive())}</b><i>${acActive()?(AC.src==='manual'?'Manual ID':'Vita account'):'No Account ID'}</i></span></div>`:''}
+ $('#ly-page').innerHTML=login?loginHTML():`<span class="bk" data-do="pgback">${ico('back',24)}</span><div class="ptitle"><img src="${cfg.icon}" alt=""><h1>${cfg.title}</h1></div><div class="prule"></div>${P.kind==='profile'?`<div class="ident"><span class="av"><img src="icons/profile.svg" alt=""></span><span class="it"><b style="${acActive()?'':'color:var(--err)'}">${acMask(acActive())}</b><i>${acActive()?(AC.src==='manual'?'Manual ID':'Vita account'):'No Account ID'}</i></span></div>`:''}
  <div id="groups">${cfg.groups.map((n,i)=>`<div class="grp ${i===P.g?'on':''} ${i===P.g&&P.focus==='g'?'act':''}" data-do="pgg" data-arg="${i}">${n}</div>`).join('')}</div>
- ${login?loginHTML():`<div id="pane"><div id="rows" ${full?'':'style="animation:none"'}>${rs.map((r,i)=>srow({i,label:r.label,val:rowVal(r,i),sel:i===s,act:i===s&&P.focus==='r',dis:r.dis,tone:r.tone})).join('')}</div></div>
- <div id="pdesc">${rs[s].desc||''}</div>`}
- ${rs.length>6&&!login?`<div class="scr"><i style="top:${Math.max(0,s-5)/rs.length*100}%;height:${6/rs.length*100}%"></i></div>`:''}`;
+ <div id="pane"><div id="rows" ${full?'':'style="animation:none"'}>${rs.map((r,i)=>srow({i,label:r.label,val:rowVal(r,i),sel:i===s,act:i===s&&P.focus==='r',dis:r.dis,tone:r.tone})).join('')}</div></div>
+ <div id="pdesc">${rs[s].desc||''}</div>
+ ${rs.length>6?`<div class="scr"><i style="top:${Math.max(0,s-5)/rs.length*100}%;height:${6/rs.length*100}%"></i></div>`:''}`;
+ $('#screen').classList.toggle('login-on',login);
  if(!login)$('#rows').style.transform=`translateY(${-Math.max(0,s-5)*48}px)`;
  refreshHints();
 }
 function pageHints(){
  const P=S.pg,{rs,i}=curRow(),r=rs[i];
- if(P.kind==='profile'&&P.g===2&&psnState()==='await')return [['confirm','Enter code',{key:'ok'}],['start','QR',{key:'start'}],['sq','Cancel login',{key:'sq'}]];
  if(P.focus==='g')return [['confirm','Open',{key:'ok'}],['cancel','Back',{key:'back'}]];
  const L=[];
  if(r.type==='toggle')L.push(['confirm','Toggle',{key:'ok'}]);
@@ -371,14 +371,21 @@ function pageHints(){
  L.push(['LR','Group'],['cancel','Back',{key:'back'}]);
  return L;
 }
+/* Phone Login Assist (#481): a full-screen view. The QR plate is 505 px: 93 modules plus a 4-module border, 5 px each.
+   S.lerr is the message of the last failed attempt; S.noqr is the code that could not be drawn. */
 function loginHTML(){
- const SHORT_URL='my.account.sony.com/sso/ca/authorize'; /* display only; the full authorize URL stays in memory for the QR only */
- const qr=S.qr?`<div class="qr" data-do="qrtog"><svg viewBox="0 0 97 97" width="194" height="194" shape-rendering="crispEdges">${qrSvg()}</svg></div>`:`<div class="qr hid" data-do="qrtog">QR hidden</div>`;
- return `<div class="lgn"><h3>Phone Login Assist</h3><div class="cols">${qr}<div class="txt"><div class="st"><div>1&nbsp; Press ${inl('start')} to show or hide the QR code</div><div>2&nbsp; Scan the QR code with your phone and sign in</div><div>3&nbsp; Press ${inl('confirm')} and paste the redirect URL or code</div></div>
- <div class="st inf"><span style="color:var(--text-3)">Code</span><b>Paste redirect URL/code</b><span style="color:var(--text-3)">URL</span><b style="color:var(--text-2)">${SHORT_URL}</b></div></div></div></div><div class="lbtns">${tbtn('Enter code',{do:'btn',arg:'ok'})}${tbtn('Cancel login',{do:'btn',arg:'sq'})}</div>`;
+ const cancel=tbtn('Cancel login',{do:'btn',arg:'sq',icon:inl('sq')});
+ if(S.noqr)return `<div class="qlg"><div class="plate none">Could not draw the QR code</div><div class="col"><h3>Sign in to PSN</h3><h2>Cancel the login and try again</h2><div class="btns">${cancel}</div></div></div>`;
+ return `<div class="qlg"><div class="plate"><svg viewBox="0 0 101 101" width="505" height="505" shape-rendering="crispEdges">${qrSvg()}</svg></div>
+ <div class="col"><h3>Sign in to PSN</h3><h2>Scan with your phone's camera app, not the PS App</h2>
+ <p>Sign in on your phone. The page you land on has an address like this:</p>
+ <div class="ex">…redirect?code=<b>v3.AbC123</b>&amp;cid=…</div>
+ <p>Tap the address on your phone to see all of it. Then choose Enter code and type the part after code=, up to &amp;.</p>
+ ${S.lerr?`<div class="bad" role="alert">${S.lerr}</div>`:''}
+ <div class="btns">${tbtn('Enter code',{do:'btn',arg:'ok',icon:inl('confirm')})}${cancel}</div></div></div>`;
 }
-/* Illustrative 93-module code (QR version 18) inside a 2-module quiet zone: 97 modules at 2 px = the 194 px plate. Not a real code; finders in three corners, pseudo-random fill. */
-function qrSvg(){const N=93,Q=2,ink='#0a0a0a';let s='';const f=(x,y)=>`<rect x="${x+Q}" y="${y+Q}" width="7" height="7" fill="${ink}"/><rect x="${x+Q+1}" y="${y+Q+1}" width="5" height="5" fill="#fafafa"/><rect x="${x+Q+2}" y="${y+Q+2}" width="3" height="3" fill="${ink}"/>`;s+=f(0,0)+f(N-7,0)+f(0,N-7);let r=7;for(let y=0;y<N;y++)for(let x=0;x<N;x++){if((x<8&&y<8)||(x>N-9&&y<8)||(x<8&&y>N-9))continue;r=(r*9301+49297)%233280;if(((r>>8)&1)===0)s+=`<rect x="${x+Q}" y="${y+Q}" width="1" height="1" fill="${ink}"/>`;}return s;}
+/* The modules of QR_ROWS (xmb-qr.js) as one path, inside the 4-module border. */
+function qrSvg(){let d='';QR_ROWS.forEach((row,y)=>{for(const m of row.matchAll(/1+/g))d+=`M${m.index+4} ${y+4}h${m[0].length}v1h-${m[0].length}z`;});return `<path fill="var(--qr-ink)" d="${d}"/>`;}
 function openPage(kind,g,focus='r'){
  S.pg={kind,g:g||0,focus,row:S.pg.kind===kind?S.pg.row:{}};S.screen='page';showOnly('page');paintTop();paintPage(true);
 }
@@ -395,7 +402,7 @@ function pageAct(r){
  if(r.act==='acman')return acOpenKeyboard(AC.manual||'');
  if(r.act==='acct'){if(!AC.vita)return toast('Could not refresh Account ID','err','warn');return toast('Account ID refreshed from system profile','ok','check');}
  if(r.act==='hosts')return toast('PSN internet host list refreshed','ok','check');
- if(r.act==='login'){S.psn='await';S.qr=true;paintPage(true);return toast(`Scan QR on phone, then press ${inl('confirm')} to paste the full redirect URL`);}
+ if(r.act==='login'){S.psn='await';S.lerr='';return paintPage(true);}
  if(r.act==='logout'){
   if(!S.logout){S.logout=true;clearTimeout(logoutTimer);logoutTimer=setTimeout(()=>{S.logout=false;if(S.screen==='page')paintPage(false);},3000);paintPage(false);}
   else{S.logout=false;clearTimeout(logoutTimer);S.psn='none';paintPage(true);toast('PSN login removed','ok','check');}
@@ -612,13 +619,15 @@ function homeKey(k){
   else if(it.k==='preset'){S.ct.slot=it.i;openCtrl();}}
 }
 function openFilter(){keyboard({title:'Filter Consoles',text:S.flt,done:()=>{S.flt=S.flt?'':'den';S.sel[0]=firstSel();buildList(true);}});} /* mock: Done with an active filter models deleting the text (clears); otherwise types "den" */
+function loginKeyboard(){
+ keyboard({title:'Enter the code or the whole address',text:'v3.AbC123',done:()=>{S.psn='auth';paintPage(true);toast('PSN login complete','ok','check');}});
+}
 function pageKey(k){
  const P=S.pg,cfg=PG[P.kind],{rs,i:s,k:kk}=curRow(),login=P.kind==='profile'&&P.g===2&&psnState()==='await';
  if(login){
-  if(k==='ok')return keyboard({title:'Paste full redirect URL',text:'https://remoteplay.dl.playstation.net/remoteplay/redirect?code=v3.AbC123',done:()=>{S.psn='auth';paintPage(true);toast('PSN login complete','ok','check');}});
-  if(k==='start'){S.qr=!S.qr;paintPage(false);return toast(S.qr?'QR shown. Scan it with your phone.':'QR hidden. Press Start to show it again.');}
+  if(k==='ok'&&!S.noqr)return loginKeyboard();
   if(k==='sq'){S.psn='none';paintPage(true);return toast('PSN login canceled');}
-  if(k==='back'){P.focus='g';S.psn='none';paintPage(true);}
+  if(k==='back')returnHome();
   return;
  }
  if(k==='L'){P.g=(P.g+cfg.groups.length-1)%cfg.groups.length;paintPage(true);return;}
@@ -693,7 +702,6 @@ function act(a,arg,el){
  else if(a==='callout'){S.ct.sh=i;shoulderPop(i?'R1':'L1');}
  else if(a==='dg'){S.ct.view=S.ct.page===0?'front':'back';S.ct.cur=0;S.ct.pick=[];paintCtrl();}
  else if(a==='cell'){if(S.ct.view==='summary'){S.ct.view='back';S.ct.page=1;paintCtrl();}else{S.ct.cur=i;zonePop([i]);}}
- else if(a==='qrtog')key('start');
  else if(a==='pdig'){S.pin.cur=i;S.pin.zone='d';paintPin();}
  else if(a==='pup'){S.pin.cur=i;S.pin.zone='d';pinKey('up');}
  else if(a==='pdn'){S.pin.cur=i;S.pin.zone='d';pinKey('down');}
@@ -850,8 +858,10 @@ Object.assign(DL,{
  'profile-psn-expired':()=>{SET('psnmode').v=true;S.psn='expired';openPage('profile',2,'r');},
  'profile-psn-refresh':()=>{SET('psnmode').v=true;S.psn='refresh';openPage('profile',2,'r');},
  'profile-psn-error':()=>{SET('psnmode').v=true;S.psn='error';openPage('profile',2,'r');},
- 'profile-login':()=>{SET('psnmode').v=true;S.psn='await';S.qr=true;openPage('profile',2,'r');},
- 'profile-login-hidden':()=>{SET('psnmode').v=true;S.psn='await';S.qr=false;openPage('profile',2,'r');},
+ 'profile-login':()=>{loginDemo();},
+ 'profile-login-circle':()=>{SET('cc').v=true;loginDemo();},
+ 'profile-login-error':()=>{loginDemo('That did not work. Sign in again on your phone, then enter the new code.');},
+ 'profile-login-noqr':()=>{loginDemo('',true);},
  'profile-logout':()=>{SET('psnmode').v=true;S.psn='auth';S.logout=true;openPage('profile',2,'r');S.pg.row['profile2']=2;paintPage(false);},
  'profile-account':()=>{acReset('vita',AC_SAMPLE_VITA,AC_SAMPLE_MANUAL);openPage('profile',0,'r');},
  'profile-account-manual':()=>{acReset('manual',AC_SAMPLE_VITA,AC_SAMPLE_MANUAL);openPage('profile',0,'r');},
@@ -870,7 +880,7 @@ Object.assign(DL,{
  'toast-account-refresh-failed':()=>{acReset('vita',null,null);openPage('profile',0,'r');S.pg.row.profile0=3;paintPage(false);toast('Could not refresh Account ID','err','warn');},
  'toast-account':()=>{S.psn='auth';acReset('vita',AC_SAMPLE_VITA,null);openPage('profile',0,'r');S.pg.row['profile0']=3;paintPage(false);toast('Account ID refreshed from system profile','ok','check');},
  'toast-login-complete':()=>{SET('psnmode').v=true;S.psn='auth';openPage('profile',2,'r');toast('PSN login complete','ok','check');},
- 'keyboard-paste':()=>{SET('psnmode').v=true;S.psn='await';openPage('profile',2,'r');keyboard({title:'Paste full redirect URL',text:'https://remoteplay.dl.playstation.net/remoteplay/redirect?code=v3.AbC123',done:()=>{S.psn='auth';paintPage(true);toast('PSN login complete','ok','check');}});},
+ 'keyboard-paste':()=>{loginDemo();loginKeyboard();},
  controller:()=>{S.ct.slot=0;S.ct.sh=0;openCtrl();},
  'controller-back':()=>{S.ct.slot=0;openCtrl('summary',1);},
  'controller-front':()=>{S.ct.slot=0;openCtrl('front');S.ct.cur=7;paintCtrl();},
@@ -881,10 +891,11 @@ Object.assign(DL,{
  'mapping-multi':()=>{S.ct.slot=0;openCtrl('front');S.ct.pick=[7,8,9,10];S.ct.cur=10;paintCtrl();zonePop([7,8,9,10]);},
  'mapping-shoulder':()=>{S.ct.slot=0;openCtrl();shoulderPop('L1');}
 });
+function loginDemo(err='',noqr=false){SET('psnmode').v=true;S.psn='await';S.lerr=err;S.noqr=noqr;openPage('profile',2,'r');}
 DL['consoles-unpaired']=DL['pair-popup-one'];DL['consoles-unregistered']=DL['pair-popup-one'];DL['empty-searching']=DL['home-first-run'];DL.error=DL['result-connect-failed'];DL.register=DL.pin;DL.chooser=DL['connect-via'];
 function jump(id){
  closePop();S.kb=null;paintKb();S.toast=null;paintToast();clearTimeout(stageTimer);
- SET('cc').v=id==='settings-circle';SET('hints').v=id!=='home-nohints';$('#bCc').textContent='Confirm: '+(SET('cc').v?'Circle':'Cross');
+ SET('cc').v=id==='settings-circle'||id==='profile-login-circle';SET('hints').v=id!=='home-nohints';$('#bCc').textContent='Confirm: '+(SET('cc').v?'Circle':'Cross');
  if(id!=='home-unstable'&&id!=='unstable'){S.unst=false;$('#bUn').classList.remove('on');$('#bUn').textContent='Network unstable: off';}
  if(!id.startsWith('profile')&&!id.startsWith('toast')&&!id.startsWith('keyboard-paste')){S.logout=false;}
  const f=DL[id]||DL.home;f();$('#jump').value=DL[id]?id:'home';
